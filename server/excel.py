@@ -40,10 +40,13 @@ def export_exam_excel(exam: dict, submissions: list) -> bytes:
     ws.title = "Nilai"
     ws["A1"] = exam.get("name") or "Koreksi LJK"
     ws["A1"].font = TITLE_FONT
+    ujian = exam.get("ujian")
+    ujian_label = ujian.capitalize() if ujian else "-"
     r = 2
     for line in [f"Mata Pelajaran : {exam.get('subject') or '-'}",
                  f"Tahun Pelajaran: {exam.get('tahun_pelajaran') or '-'}",
                  f"Semester       : {exam.get('semester') or '-'}",
+                 f"Ujian          : {ujian_label}",
                  f"Mode Koreksi   : {', '.join(LABEL[s] for s in bagian)}"]:
         ws.cell(row=r, column=1, value=line)
         r += 1

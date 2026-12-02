@@ -6,9 +6,10 @@ ALUR PERCAKAPAN (dipicu user menulis "koreksi jawaban"):
        - Mata pelajaran (mapel)?
        - Tahun pelajaran? (mis. 2026/2027)
        - Semester? (Ganjil / Genap)
+       - Ujian? (Tengah / Akhir)
        - Mode koreksi? (full / pilihan_ganda / pg_saja / benar_salah / esai / dll)
        - Kunci jawaban? (sesuai bagian yang dikoreksi)
-  2. Setelah SEMUA diisi user -> `mulai_koreksi(mapel, tahun, semester, kunci, mode)`.
+  2. Setelah SEMUA diisi user -> `mulai_koreksi(mapel, tahun, semester, kunci, mode, ujian)`.
   3. MUSE AI **MENANYAKAN** LJK siswa + nama siswa.
   4. Tiap LJK -> `terima_ljk(...)` -> `ambil_gambar_ljk(sub_id)` (baca dengan visi)
      -> nilai bagian sesuai mode -> `nilai(sub_id, jawaban, skor_uraian)`.
@@ -16,7 +17,12 @@ ALUR PERCAKAPAN (dipicu user menulis "koreksi jawaban"):
   6. Saat user bilang "sudah" / meminta file -> `ekspor_excel(session_id)`
      lalu kirim berkas .xlsx ke user.
 
-JANGAN pernah menebak nilai mapel/tahun/semester/kunci/mode — selalu tanyakan.
+JANGAN pernah menebak nilai mapel/tahun/semester/kunci/mode/ujian — selalu
+tanyakan. CARA BERTANYA: semester dan ujian nilainya PASTI, jadi tanyakan
+sebagai pilihan tap (Semester: Ganjil / Genap; Ujian: Tengah / Akhir), bukan
+teks bebas. Mapel, tahun pelajaran, dan kunci jawaban ditanyakan sebagai
+teks bebas. JANGAN pakai template teks copy-isi untuk jawaban yang
+nilainya pasti.
 Data disimpan di DB sementara (SQLite) selama sesi berlangsung. Setelah ekspor
 Excel berhasil, gambar LJK + data sesi otomatis dihapus dari server (retensi);
 hanya file .xlsx hasil ekspor yang dipertahankan.
@@ -83,13 +89,23 @@ def _auto_read(warped) -> dict:
 # ============================================================ 1. MULAI
 @mcp.tool()
 def mulai_koreksi(mapel: str, tahun_pelajaran: str, semester: str,
-                  kunci_jawaban: dict, mode: str = "full") -> dict:
-    """LANGKAH 2 alur. Simpan data sesi koreksi (mapel, tahun, semester, kunci, mode).
+                  kunci_jawaban: dict, mode: str = "full",
+                  ujian: str | None = None) -> dict:
+    """LANGKAH 2 alur. Simpan data sesi koreksi (mapel, tahun, semester, kunci, mode, ujian).
 
     PENTING: MUSE AI harus MENANYAKAN semua isian ini kepada user terlebih dahulu
-    (mapel, tahun pelajaran, semester, mode, kunci jawaban) dan menunggu jawaban —
-    JANGAN mengisi sendiri atau berasumsi. Panggil tool ini hanya setelah user
-    mengisi semuanya.
+    (mapel, tahun pelajaran, semester, ujian, mode, kunci jawaban) dan menunggu
+    jawaban — JANGAN mengisi sendiri atau berasumsi. Panggil tool ini hanya
+    setelah user mengisi semuanya.
+
+    CARA BERTANYA: semester dan ujian nilainya PASTI — tanyakan sebagai pilihan
+    tap (Semester: Ganjil / Genap; Ujian: Tengah / Akhir), bukan teks bebas.
+    Mapel, tahun pelajaran, dan kunci jawaban ditanyakan sebagai teks bebas.
+    JANGAN pakai template teks copy-isi untuk jawaban yang nilainya pasti.
+
+    ujian (opsional): hanya "tengah" (UTS) atau "akhir" (UAS) — nilai lain
+    ditolak. Bila tidak diisi, sesi tetap jalan tanpa info ujian (pemanggilan
+    lama tetap berfungsi) dan nama file ekspor tidak mencantumkan ujian.
 
     mode menentukan bagian mana yang dikoreksi:
       "full"          -> semua (PG, Kompleks, B/S, Uraian)
@@ -107,13 +123,21 @@ def mulai_koreksi(mapel: str, tahun_pelajaran: str, semester: str,
       "bs": {25:{1:"B",2:"S",3:"B",4:"S"}, ..., 28:{...}}
     }
     """
+    ujian_bersih = None
+    if ujian is not None:
+        ujian_bersih = str(ujian).strip().lower()
+        if ujian_bersih not in ("tengah", "akhir"):
+            raise ValueError("Ujian tidak valid: harus 'tengah' atau 'akhir'.")
     bagian = resolve_bagian(mode)
     sid = storage.create_exam(f"Koreksi {mapel}", mapel, kunci_jawaban,
-                              tahun_pelajaran, semester, bagian)
+                              tahun_pelajaran, semester, bagian,
+                              ujian=ujian_bersih)
+    info_ujian = f" Ujian {ujian_bersih.capitalize()}." if ujian_bersih else ""
     return {"session_id": sid, "mapel": mapel, "tahun_pelajaran": tahun_pelajaran,
-            "semester": semester, "mode": mode, "bagian_dikoreksi": bagian,
+            "semester": semester, "ujian": ujian_bersih, "mode": mode,
+            "bagian_dikoreksi": bagian,
             "pesan": f"Sesi koreksi '{mapel}' ({semester} {tahun_pelajaran}) dimulai "
-                     f"mode '{mode}' [{', '.join(bagian)}]. Silakan kirim LJK siswa."}
+                     f"mode '{mode}' [{', '.join(bagian)}].{info_ujian} Silakan kirim LJK siswa."}
 
 
 # ============================================================ 2. TERIMA LJK
@@ -238,7 +262,13 @@ def ekspor_excel(session_id: int) -> dict:
     subs = storage.list_submissions(session_id)
     data = export_exam_excel(exam, subs)
     nama_mapel = _aman_nama_file(exam.get("subject") or "")
-    fname = f"nilai_{nama_mapel}_{session_id}.xlsx"
+    ujian = exam.get("ujian")
+    if ujian:
+        # Nilai ujian sudah tervalidasi enum ("tengah"/"akhir") saat sesi
+        # dibuat; tetap lewat sanitasi nama file yang sama seperti subject.
+        fname = f"nilai_{nama_mapel}_{_aman_nama_file(ujian)}_{session_id}.xlsx"
+    else:
+        fname = f"nilai_{nama_mapel}_{session_id}.xlsx"
     path = os.path.join(EXPORT_DIR, fname)
     # Pertahanan lapis kedua: pastikan hasil akhir tetap di dalam EXPORT_DIR.
     if os.path.commonpath([os.path.realpath(path),
@@ -249,6 +279,7 @@ def ekspor_excel(session_id: int) -> dict:
     gambar_dihapus = _hapus_gambar_sesi(session_id)
     n_siswa_dihapus, _ = storage.delete_exam(session_id)
     return {"filename": fname, "path": path, "jumlah_siswa": len(subs),
+            "ujian": ujian,
             "gambar_ljk_dihapus": gambar_dihapus,
             "data_sesi_dihapus": {"siswa": n_siswa_dihapus, "sesi": session_id},
             "excel_base64": base64.b64encode(data).decode("ascii")}

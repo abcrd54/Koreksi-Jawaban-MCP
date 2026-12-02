@@ -27,6 +27,7 @@ def init():
                 subject TEXT,
                 tahun_pelajaran TEXT,
                 semester TEXT,
+                ujian TEXT,
                 bagian TEXT,
                 answer_key TEXT NOT NULL,
                 created_at REAL
@@ -47,7 +48,7 @@ def init():
             """
         )
         # Migrasi kolom baru bila DB lama.
-        for col in ("tahun_pelajaran", "semester", "bagian"):
+        for col in ("tahun_pelajaran", "semester", "ujian", "bagian"):
             try:
                 c.execute(f"ALTER TABLE exams ADD COLUMN {col} TEXT")
             except sqlite3.OperationalError:
@@ -56,12 +57,12 @@ def init():
 
 # ---------------------------------------------------------------- exams
 
-def create_exam(name, subject, answer_key, tahun_pelajaran=None, semester=None, bagian=None):
+def create_exam(name, subject, answer_key, tahun_pelajaran=None, semester=None, bagian=None, ujian=None):
     with _conn() as c:
         cur = c.execute(
-            "INSERT INTO exams (name, subject, tahun_pelajaran, semester, bagian, answer_key, created_at)"
-            " VALUES (?,?,?,?,?,?,?)",
-            (name, subject, tahun_pelajaran, semester,
+            "INSERT INTO exams (name, subject, tahun_pelajaran, semester, ujian, bagian, answer_key, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (name, subject, tahun_pelajaran, semester, ujian,
              json.dumps(bagian) if bagian else None,
              json.dumps(answer_key), time.time()),
         )

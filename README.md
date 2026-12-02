@@ -18,14 +18,24 @@ tanda silang/centang dan menilai butir uraian/esai.
 Dipicu user menulis **"koreksi jawaban"**:
 
 1. MUSE AI **menanyakan satu per satu** (jangan berasumsi): **mapel, tahun
-   pelajaran, semester, mode koreksi,** dan **kunci jawaban**.
-2. Setelah diisi → `mulai_koreksi(mapel, tahun_pelajaran, semester, kunci_jawaban, mode)`.
+   pelajaran, semester, ujian, mode koreksi,** dan **kunci jawaban**.
+2. Setelah diisi → `mulai_koreksi(mapel, tahun_pelajaran, semester, kunci_jawaban, mode, ujian)`.
 3. MUSE AI meminta **LJK siswa** (foto/gambar).
 4. Tiap LJK → `terima_ljk(...)` → `ambil_gambar_ljk(sub_id)` (dibaca visi AI) →
    nilai uraian (29-30) → `nilai(sub_id, jawaban, skor_uraian)`.
 5. Ulangi langkah 3-4 untuk siswa berikutnya.
 6. Saat user bilang **"sudah"** / meminta file → `ekspor_excel(session_id)`
    lalu kirim berkas `.xlsx` ke user.
+
+### Cara bertanya ke user
+
+Pertanyaan yang jawabannya **nilainya pasti** ditanyakan sebagai **pilihan
+tap**, bukan teks bebas dan bukan template teks copy-isi:
+
+- Semester → **Ganjil / Genap**
+- Ujian → **Tengah / Akhir** (UTS / UAS)
+
+Mapel, tahun pelajaran, dan kunci jawaban ditanyakan sebagai teks bebas.
 
 Data disimpan di **DB sementara (SQLite)** selama sesi berlangsung. Setelah
 `ekspor_excel` berhasil, **gambar LJK + data sesi otomatis dihapus** dari
@@ -37,11 +47,11 @@ server (retensi) — hanya file `.xlsx` hasil ekspor yang dipertahankan.
 
 | Tool | Fungsi |
 |---|---|
-| `mulai_koreksi(mapel, tahun, semester, kunci_jawaban)` | Mulai sesi, simpan kunci |
+| `mulai_koreksi(mapel, tahun, semester, kunci_jawaban, mode="full", ujian="tengah"\|"akhir")` | Mulai sesi, simpan kunci (ujian opsional; bila diisi, tercantum di Excel + nama file) |
 | `terima_ljk(session_id, nama_siswa, gambar_base64)` | Terima LJK + hint OMR |
 | `ambil_gambar_ljk(submission_id)` | Gambar LJK (koreksi perspektif) untuk dibaca AI |
 | `nilai(submission_id, jawaban, skor_uraian)` | Simpan hasil baca + hitung nilai rubrik |
-| `ekspor_excel(session_id)` | Ekspor semua hasil ke `.xlsx` |
+| `ekspor_excel(session_id)` | Ekspor semua hasil ke `.xlsx` (nama file memuat ujian bila diisi) |
 | `daftar_siswa(session_id)` | Daftar siswa + nilai (review) |
 | `rubrik_penilaian()` | Aturan skor |
 

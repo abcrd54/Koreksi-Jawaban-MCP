@@ -1,7 +1,7 @@
-"""Ekspor hasil koreksi ke Excel (.xlsx).
+"""Ekspor hasil koreksi ke Excel (.xlsx) — menyesuaikan mode/bagian koreksi.
 
-Membuat satu workbook berisi ringkasan nilai per siswa + rincian per butir.
-Dipakai MCP untuk mengirim hasil akhir ke user.
+Membuat workbook berisi ringkasan nilai per siswa + rincian per butir, hanya
+untuk bagian yang dikoreksi (mis. mode "esai" hanya menampilkan kolom uraian).
 """
 
 from __future__ import annotations
@@ -11,11 +11,13 @@ import io
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
-from omr.grade import grade
+from omr.grade import grade, SECTION_MAX, resolve_bagian
 
 HDR = PatternFill("solid", fgColor="2563EB")
 HDR_FONT = Font(bold=True, color="FFFFFF")
 TITLE_FONT = Font(bold=True, size=14)
+
+LABEL = {"pg": "PG", "kompleks": "KMP", "bs": "B/S", "uraian": "Uraian"}
 
 
 def _style_header(ws, row, ncols):
@@ -29,6 +31,8 @@ def _style_header(ws, row, ncols):
 def export_exam_excel(exam: dict, submissions: list) -> bytes:
     """Bangun workbook nilai untuk satu ujian. Mengembalikan bytes .xlsx."""
     key = exam["answer_key"]
+    bagian = resolve_bagian(exam.get("bagian"))
+    total_max = sum(SECTION_MAX[s] for s in bagian)
     wb = Workbook()
 
     # ---- Sheet ringkasan ----
@@ -36,36 +40,34 @@ def export_exam_excel(exam: dict, submissions: list) -> bytes:
     ws.title = "Nilai"
     ws["A1"] = exam.get("name") or "Koreksi LJK"
     ws["A1"].font = TITLE_FONT
-    meta = []
-    if exam.get("subject"):
-        meta.append(f"Mata Pelajaran : {exam['subject']}")
-    if exam.get("tahun_pelajaran"):
-        meta.append(f"Tahun Pelajaran: {exam['tahun_pelajaran']}")
-    if exam.get("semester"):
-        meta.append(f"Semester       : {exam['semester']}")
     r = 2
-    for line in meta:
+    for line in [f"Mata Pelajaran : {exam.get('subject') or '-'}",
+                 f"Tahun Pelajaran: {exam.get('tahun_pelajaran') or '-'}",
+                 f"Semester       : {exam.get('semester') or '-'}",
+                 f"Mode Koreksi   : {', '.join(LABEL[s] for s in bagian)}"]:
         ws.cell(row=r, column=1, value=line)
         r += 1
+
+    header = ["No", "Nama Siswa"] + [f"{LABEL[s]} /{SECTION_MAX[s]}" for s in bagian] \
+             + [f"TOTAL /{total_max}"]
     ws.append([])
     header_row = ws.max_row + 1
-    ws.append(["No", "Nama Siswa", "PG /40", "KMP /20", "B/S /20",
-               "Uraian /20", "TOTAL /100"])
-    _style_header(ws, header_row, 7)
+    ws.append(header)
+    _style_header(ws, header_row, len(header))
 
     detail_rows = []
     for i, s in enumerate(submissions, 1):
         ans = s.get("answers") or {}
         uraian = ans.get("uraian") or s.get("uraian_scores") or {}
-        g = grade(ans, key, uraian)
+        g = grade(ans, key, uraian, bagian=bagian)
         p = g["points"]
-        ws.append([i, s.get("student_name") or "-",
-                   p["pg"], p["kompleks"], p["bs"], p["uraian"], g["score"]])
+        ws.append([i, s.get("student_name") or "-"] +
+                  [p[x] for x in bagian] + [g["score"]])
         detail_rows.append((s, g))
 
-    # Lebar kolom.
-    for col, w in zip("ABCDEFG", [5, 28, 10, 10, 10, 12, 12]):
-        ws.column_dimensions[col].width = w
+    for idx in range(len(header)):
+        col = chr(ord("A") + idx)
+        ws.column_dimensions[col].width = 6 if idx == 0 else (26 if idx == 1 else 11)
 
     # ---- Sheet rincian per butir ----
     ws2 = wb.create_sheet("Rincian")
@@ -74,21 +76,25 @@ def export_exam_excel(exam: dict, submissions: list) -> bytes:
     for s, g in detail_rows:
         nm = s.get("student_name") or "-"
         d = g["details"]
-        for q in sorted(d.get("pg", {}), key=lambda x: int(x)):
-            r = d["pg"][q]
-            ws2.append([nm, "PG", q, r["student"], r["key"],
-                        "Benar" if r["correct"] else "Salah"])
-        for q in sorted(d.get("kompleks", {}), key=lambda x: int(x)):
-            r = d["kompleks"][q]
-            ws2.append([nm, "KMP", q, ",".join(r["student"]), ",".join(r["key"]),
-                        f"skor {r['score']}"])
-        for q in sorted(d.get("bs", {}), key=lambda x: int(x)):
-            r = d["bs"][q]
-            ws2.append([nm, "B/S", q, str(r["student"]), str(r["key"]),
-                        f"{r['correct_subs']}/4 (skor {r['score']})"])
-        for q in sorted(d.get("uraian", {}), key=lambda x: int(x)):
-            r = d["uraian"][q]
-            ws2.append([nm, "Uraian", q, "-", "-", f"skor {r['score']}"])
+        if "pg" in bagian:
+            for q in sorted(d.get("pg", {}), key=lambda x: int(x)):
+                rr = d["pg"][q]
+                ws2.append([nm, "PG", q, rr["student"], rr["key"],
+                            "Benar" if rr["correct"] else "Salah"])
+        if "kompleks" in bagian:
+            for q in sorted(d.get("kompleks", {}), key=lambda x: int(x)):
+                rr = d["kompleks"][q]
+                ws2.append([nm, "KMP", q, ",".join(rr["student"]), ",".join(rr["key"]),
+                            f"skor {rr['score']}"])
+        if "bs" in bagian:
+            for q in sorted(d.get("bs", {}), key=lambda x: int(x)):
+                rr = d["bs"][q]
+                ws2.append([nm, "B/S", q, str(rr["student"]), str(rr["key"]),
+                            f"{rr['correct_subs']}/4 (skor {rr['score']})"])
+        if "uraian" in bagian:
+            for q in sorted(d.get("uraian", {}), key=lambda x: int(x)):
+                rr = d["uraian"][q]
+                ws2.append([nm, "Uraian", q, "-", "-", f"skor {rr['score']}"])
     for col, w in zip("ABCDEF", [24, 8, 6, 18, 18, 16]):
         ws2.column_dimensions[col].width = w
 

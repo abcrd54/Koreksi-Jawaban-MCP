@@ -27,6 +27,7 @@ def init():
                 subject TEXT,
                 tahun_pelajaran TEXT,
                 semester TEXT,
+                bagian TEXT,
                 answer_key TEXT NOT NULL,
                 created_at REAL
             );
@@ -46,7 +47,7 @@ def init():
             """
         )
         # Migrasi kolom baru bila DB lama.
-        for col in ("tahun_pelajaran", "semester"):
+        for col in ("tahun_pelajaran", "semester", "bagian"):
             try:
                 c.execute(f"ALTER TABLE exams ADD COLUMN {col} TEXT")
             except sqlite3.OperationalError:
@@ -55,12 +56,14 @@ def init():
 
 # ---------------------------------------------------------------- exams
 
-def create_exam(name, subject, answer_key, tahun_pelajaran=None, semester=None):
+def create_exam(name, subject, answer_key, tahun_pelajaran=None, semester=None, bagian=None):
     with _conn() as c:
         cur = c.execute(
-            "INSERT INTO exams (name, subject, tahun_pelajaran, semester, answer_key, created_at)"
-            " VALUES (?,?,?,?,?,?)",
-            (name, subject, tahun_pelajaran, semester, json.dumps(answer_key), time.time()),
+            "INSERT INTO exams (name, subject, tahun_pelajaran, semester, bagian, answer_key, created_at)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (name, subject, tahun_pelajaran, semester,
+             json.dumps(bagian) if bagian else None,
+             json.dumps(answer_key), time.time()),
         )
         return cur.lastrowid
 
@@ -76,7 +79,9 @@ def get_exam(exam_id):
         r = c.execute("SELECT * FROM exams WHERE id=?", (exam_id,)).fetchone()
         if not r:
             return None
-        return dict(r) | {"answer_key": json.loads(r["answer_key"])}
+        d = dict(r) | {"answer_key": json.loads(r["answer_key"])}
+        d["bagian"] = json.loads(r["bagian"]) if r["bagian"] else None
+        return d
 
 
 # ---------------------------------------------------------------- submissions

@@ -1,17 +1,23 @@
 """MCP server — Koreksi LJK untuk MUSE AI.
 
 ALUR PERCAKAPAN (dipicu user menulis "koreksi jawaban"):
-  1. MUSE AI meminta **mapel, tahun pelajaran, semester,** dan **kunci jawaban**.
-  2. Setelah diisi  -> panggil `mulai_koreksi(mapel, tahun_pelajaran, semester, kunci_jawaban)`.
-  3. MUSE AI meminta **LJK siswa** (foto/gambar).
-  4. Tiap LJK      -> `terima_ljk(...)`, lalu `ambil_gambar_ljk(sub_id)` untuk
-     DIBACA dengan visi (jawaban PG/KMP/B/S), lalu nilai uraian (29-30), lalu
-     `nilai(sub_id, jawaban, skor_uraian)`.
-  5. Ulangi langkah 3-4 untuk siswa berikutnya (boleh bertanya "sudah?").
-  6. SAAT USER BILANG "sudah" ATAU MEMINTA FILE ->
-     `ekspor_excel(session_id)` lalu kirim berkas .xlsx ke user.
+  1. MUSE AI **MENANYAKAN SATU PER SATU** kepada user (jangan berasumsi/mengisi
+     sendiri — tunggu jawaban user untuk tiap butir):
+       - Mata pelajaran (mapel)?
+       - Tahun pelajaran? (mis. 2026/2027)
+       - Semester? (Ganjil / Genap)
+       - Mode koreksi? (full / pilihan_ganda / pg_saja / benar_salah / esai / dll)
+       - Kunci jawaban? (sesuai bagian yang dikoreksi)
+  2. Setelah SEMUA diisi user -> `mulai_koreksi(mapel, tahun, semester, kunci, mode)`.
+  3. MUSE AI **MENANYAKAN** LJK siswa + nama siswa.
+  4. Tiap LJK -> `terima_ljk(...)` -> `ambil_gambar_ljk(sub_id)` (baca dengan visi)
+     -> nilai bagian sesuai mode -> `nilai(sub_id, jawaban, skor_uraian)`.
+  5. MUSE AI **MENANYAKAN** "Ada siswa lain?" sebelum lanjut atau berhenti.
+  6. Saat user bilang "sudah" / meminta file -> `ekspor_excel(session_id)`
+     lalu kirim berkas .xlsx ke user.
 
-Semua data disimpan di DB sementara (SQLite) selama sesi berlangsung.
+JANGAN pernah menebak nilai mapel/tahun/semester/kunci/mode — selalu tanyakan.
+Data disimpan di DB sementara (SQLite) selama sesi berlangsung.
 """
 
 from __future__ import annotations
@@ -26,7 +32,7 @@ from mcp.server.fastmcp import FastMCP, Image
 
 from omr.geometry import find_document, rectify
 from omr.engine import read_form
-from omr.grade import grade
+from omr.grade import grade, resolve_bagian, MODE_KOREKSI
 from server import storage
 from server.excel import export_exam_excel
 
@@ -67,23 +73,38 @@ def _auto_read(warped) -> dict:
 
 # ============================================================ 1. MULAI
 @mcp.tool()
-def mulai_koreksi(mapel: str, tahun_pelajaran: str, semester: str, kunci_jawaban: dict) -> dict:
-    """LANGKAH 2 alur. Simpan mapel, tahun pelajaran, semester, dan kunci jawaban.
+def mulai_koreksi(mapel: str, tahun_pelajaran: str, semester: str,
+                  kunci_jawaban: dict, mode: str = "full") -> dict:
+    """LANGKAH 2 alur. Simpan data sesi koreksi (mapel, tahun, semester, kunci, mode).
 
-    Panggil ini SETELAH user memberi mapel, tahun pelajaran, semester & kunci.
+    PENTING: MUSE AI harus MENANYAKAN semua isian ini kepada user terlebih dahulu
+    (mapel, tahun pelajaran, semester, mode, kunci jawaban) dan menunggu jawaban —
+    JANGAN mengisi sendiri atau berasumsi. Panggil tool ini hanya setelah user
+    mengisi semuanya.
+
+    mode menentukan bagian mana yang dikoreksi:
+      "full"          -> semua (PG, Kompleks, B/S, Uraian)
+      "pilihan_ganda" -> PG + PG Kompleks saja
+      "pg_saja"       -> Pilihan Ganda (1-20) saja
+      "kompleks_saja" -> PG Kompleks (21-24) saja
+      "benar_salah"   -> Studi Kasus B/S (25-28) saja
+      "esai" / "uraian_saja" -> Uraian/Esai (29-30) saja
+      "objektif"      -> PG + Kompleks + B/S (tanpa uraian)
+    Bisa juga daftar bagian mis. ["pg","uraian"].
+
     kunci_jawaban = {
       "pg": {1:"A", ..., 20:"D"},
       "kompleks": {21:["A","B"], ..., 24:["A","B","D"]},
       "bs": {25:{1:"B",2:"S",3:"B",4:"S"}, ..., 28:{...}}
     }
-    Mengembalikan session_id untuk langkah berikutnya.
     """
+    bagian = resolve_bagian(mode)
     sid = storage.create_exam(f"Koreksi {mapel}", mapel, kunci_jawaban,
-                              tahun_pelajaran, semester)
+                              tahun_pelajaran, semester, bagian)
     return {"session_id": sid, "mapel": mapel, "tahun_pelajaran": tahun_pelajaran,
-            "semester": semester,
-            "pesan": f"Sesi koreksi '{mapel}' ({semester} {tahun_pelajaran}) dimulai. "
-                     "Silakan kirim LJK siswa."}
+            "semester": semester, "mode": mode, "bagian_dikoreksi": bagian,
+            "pesan": f"Sesi koreksi '{mapel}' ({semester} {tahun_pelajaran}) dimulai "
+                     f"mode '{mode}' [{', '.join(bagian)}]. Silakan kirim LJK siswa."}
 
 
 # ============================================================ 2. TERIMA LJK
@@ -137,11 +158,11 @@ def nilai(submission_id: int, jawaban: dict, skor_uraian: dict | None = None) ->
     full = dict(jawaban or {})
     if skor_uraian:
         full["uraian"] = skor_uraian
-    g = grade(full, exam["answer_key"], skor_uraian or {})
+    g = grade(full, exam["answer_key"], skor_uraian or {}, bagian=exam.get("bagian"))
     storage.update_submission(submission_id, full, g["score"], 0, 0)
     return {"submission_id": submission_id, "nama_siswa": s.get("student_name"),
-            "nilai": g["score"], "poin": g["points"], "maks": g["max"],
-            "detail": g["details"]}
+            "bagian_dikoreksi": g["bagian"], "nilai": g["score"],
+            "poin": g["points"], "maks": g["max"], "detail": g["details"]}
 
 
 # ============================================================ 5. EKSPOR

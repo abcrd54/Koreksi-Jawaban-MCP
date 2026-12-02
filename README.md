@@ -17,8 +17,9 @@ tanda silang/centang dan menilai butir uraian/esai.
 
 Dipicu user menulis **"koreksi jawaban"**:
 
-1. MUSE AI meminta **mapel, tahun pelajaran, semester,** dan **kunci jawaban**.
-2. Setelah diisi → `mulai_koreksi(mapel, tahun_pelajaran, semester, kunci_jawaban)`.
+1. MUSE AI **menanyakan satu per satu** (jangan berasumsi): **mapel, tahun
+   pelajaran, semester, mode koreksi,** dan **kunci jawaban**.
+2. Setelah diisi → `mulai_koreksi(mapel, tahun_pelajaran, semester, kunci_jawaban, mode)`.
 3. MUSE AI meminta **LJK siswa** (foto/gambar).
 4. Tiap LJK → `terima_ljk(...)` → `ambil_gambar_ljk(sub_id)` (dibaca visi AI) →
    nilai uraian (29-30) → `nilai(sub_id, jawaban, skor_uraian)`.
@@ -53,6 +54,25 @@ kunci_jawaban = {
 jawaban      = { ...struktur sama... }   # hasil baca AI
 skor_uraian  = {29: 8, 30: 6}            # esai 0-10 per butir
 ```
+
+---
+
+## Mode Koreksi
+
+Mode dipilih saat `mulai_koreksi` — menentukan bagian mana yang dibaca & dinilai
+(lebih cepat & fokus), serta skor maksimalnya.
+
+| Mode | Bagian | Skor Maks |
+|---|---|---|
+| `full` | PG + Kompleks + B/S + Uraian | 100 |
+| `objektif` | PG + Kompleks + B/S | 80 |
+| `pilihan_ganda` | PG + PG Kompleks | 60 |
+| `pg_saja` | Pilihan Ganda (1-20) | 40 |
+| `kompleks_saja` | PG Kompleks (21-24) | 20 |
+| `benar_salah` | Studi Kasus B/S (25-28) | 20 |
+| `esai` / `uraian_saja` | Uraian/Esai (29-30) | 20 |
+
+Bisa juga memakai daftar bagian, mis. `["pg", "uraian"]`.
 
 ---
 

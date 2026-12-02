@@ -166,12 +166,46 @@ def nilai(submission_id: int, jawaban: dict, skor_uraian: dict | None = None) ->
 
 
 # ============================================================ 5. EKSPOR
+def _hapus_gambar_sesi(session_id: int) -> list:
+    """Hapus file gambar LJK milik satu sesi dari UPLOAD_DIR.
+
+    Dipanggil setelah ekspor Excel berhasil (langkah terakhir alur) — skor
+    sudah tersimpan di DB + Excel, jadi gambar sudah tidak dibutuhkan lagi.
+    Hanya menghapus file yang jalurnya benar-benar berada di dalam
+    UPLOAD_DIR (validasi realpath, jadi path dari input user/DB tidak bisa
+    mengarah ke luar); file yang sudah tidak ada dilewati; kegagalan hapus
+    satu file tidak menggagalkan ekspor. Mengembalikan daftar nama file
+    yang berhasil dihapus. Baris DB dan file .xlsx TIDAK dihapus.
+    """
+    dihapus = []
+    base = os.path.realpath(UPLOAD_DIR)
+    for s in storage.list_submissions(session_id):
+        for key in ("image_path", "overlay_path"):
+            p = s.get(key)
+            if not p:
+                continue
+            rp = os.path.realpath(p)
+            if os.path.commonpath([rp, base]) != base:
+                continue
+            if not os.path.isfile(rp):
+                continue
+            try:
+                os.remove(rp)
+                dihapus.append(os.path.basename(rp))
+            except OSError:
+                continue
+    return dihapus
+
+
 @mcp.tool()
 def ekspor_excel(session_id: int) -> dict:
     """LANGKAH 6 alur. Ekspor semua hasil koreksi ke Excel (.xlsx).
 
     PANGGIL INI hanya saat user bilang "sudah" / "selesai" / meminta file nilai.
     Mengembalikan berkas Excel untuk dikirim ke user.
+
+    Setelah ekspor berhasil, gambar LJK sesi ini otomatis dihapus dari
+    server (auto-hapus); skor tetap tersimpan di DB + file Excel.
     """
     exam = storage.get_exam(session_id)
     if not exam:
@@ -182,7 +216,9 @@ def ekspor_excel(session_id: int) -> dict:
     path = os.path.join(EXPORT_DIR, fname)
     with open(path, "wb") as f:
         f.write(data)
+    gambar_dihapus = _hapus_gambar_sesi(session_id)
     return {"filename": fname, "path": path, "jumlah_siswa": len(subs),
+            "gambar_ljk_dihapus": gambar_dihapus,
             "excel_base64": base64.b64encode(data).decode("ascii")}
 
 

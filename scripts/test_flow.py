@@ -1,8 +1,15 @@
-"""Simulasi alur MUSE AI: mulai -> terima LJK -> nilai -> ekspor Excel."""
+"""Simulasi alur MUSE AI: mulai -> terima LJK -> nilai -> ekspor Excel.
+
+Bila contoh-jawaban.jpeg tidak ada, dibuat otomatis dari generator LJK dummy
+(scripts/buat_ljk_dummy.py) — jadi bisa jalan out-of-the-box dari clone bersih.
+"""
 
 import sys, os
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import base64
+from buat_ljk_dummy import buat_ljk_dummy
 from server.mcp_server import mulai_koreksi, terima_ljk, nilai, ekspor_excel
 from server import storage
 
@@ -21,8 +28,12 @@ r = mulai_koreksi("PA Islam & BP", "2026/2027", "Ganjil", KEY)
 sid = r["session_id"]
 print("1. mulai_koreksi ->", r["pesan"])
 
-# Langkah 4a: terima LJK.
-with open("contoh-jawaban.jpeg", "rb") as f:
+# Langkah 4a: terima LJK (buat dummy sintetis bila belum ada).
+CONTOH = os.path.join(ROOT, "contoh-jawaban.jpeg")
+if not os.path.exists(CONTOH):
+    print("contoh-jawaban.jpeg tidak ada — membuat LJK dummy sintetis ...")
+    buat_ljk_dummy(CONTOH)
+with open(CONTOH, "rb") as f:
     b64 = base64.b64encode(f.read()).decode()
 r = terima_ljk(sid, "Nadzifa Adiba Bagis", b64)
 sub = r["submission_id"]

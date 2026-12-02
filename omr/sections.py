@@ -11,7 +11,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from .grid import vertical_lines, horizontal_lines
+from .grid import vertical_lines
 
 
 def _row_density(mask, k=9):

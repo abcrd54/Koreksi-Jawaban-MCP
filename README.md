@@ -27,7 +27,9 @@ Dipicu user menulis **"koreksi jawaban"**:
 6. Saat user bilang **"sudah"** / meminta file → `ekspor_excel(session_id)`
    lalu kirim berkas `.xlsx` ke user.
 
-Data disimpan di **DB sementara (SQLite)** selama sesi berlangsung.
+Data disimpan di **DB sementara (SQLite)** selama sesi berlangsung. Setelah
+`ekspor_excel` berhasil, **gambar LJK + data sesi otomatis dihapus** dari
+server (retensi) — hanya file `.xlsx` hasil ekspor yang dipertahankan.
 
 ---
 
@@ -126,15 +128,27 @@ omr/                mesin OMR (koreksi perspektif + deteksi tanda)
   reader.py         deteksi kolom/baris + sibling-outlier
   engine.py         pipeline baca seluruh LJK
   grade.py          penilaian sesuai rubrik
+  grid.py           deteksi garis grid (horizontal/vertikal)
+  lines.py          deteksi garis via Hough + pengelompokan posisi
+  read.py           utilitas baca sel/kertas (paper_bounds, cell_density, ...)
 server/
   mcp_server.py     MCP server untuk MUSE AI  ← inti
   storage.py        DB sementara (SQLite)
   excel.py          ekspor Excel (.xlsx)
-scripts/test_flow.py  contoh simulasi alur
+scripts/
+  test_flow.py      contoh simulasi alur (membuat LJK dummy otomatis bila belum ada)
+  buat_ljk_dummy.py generator LJK dummy sintetis untuk tes
 requirements.txt    dependensi
 mcp-config.example.json  contoh konfigurasi MCP
 ```
 
 ## Dependensi
 
-Python 3.10+ · `fastapi uvicorn python-multipart mcp opencv-python numpy pillow openpyxl`
+Python 3.10+ · `mcp opencv-python numpy pillow openpyxl`
+
+## Menjalankan tes
+
+```bash
+pip install -r requirements.txt
+python3 scripts/test_flow.py   # membuat contoh-jawaban.jpeg dummy otomatis bila belum ada
+```

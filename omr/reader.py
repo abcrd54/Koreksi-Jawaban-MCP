@@ -15,7 +15,7 @@ import numpy as np
 
 from .preprocess import ink_mask
 from .read import paper_bounds, cell_density, _runs
-from .lines import vertical_positions, cluster_positions, hough_segments
+from .lines import vertical_positions
 
 
 # ---------------------------------------------------------------- geometri
@@ -89,15 +89,6 @@ def _clusters_bool(on, min_len=1):
     return out
 
 
-def cells_from_borders(borders, min_h=16):
-    """Dari posisi batas (y), buat pita sel (y_top, y_bottom) antara pasangan."""
-    bands = []
-    for a, b in zip(borders[:-1], borders[1:]):
-        if b - a >= min_h:
-            bands.append((int(a), int(b)))
-    return bands
-
-
 # ---------------------------------------------------------------- pembacaan
 
 def _pick(dens, margin):
@@ -108,25 +99,3 @@ def _pick(dens, margin):
     ok = gap >= margin and ratio >= 1.15
     return (top, gap) if ok else (None, gap)
 
-
-def read_pg(ink, band, n_blocks=5, n_opts=4, margin=0.06):
-    """Baca Bagian I (Pilihan Ganda). -> (answers, boxes)."""
-    cols = option_columns(ink, band, lo=22, hi=38)
-    ybands = row_bands(ink, cols, band)
-    answers, boxes = {}, []
-
-    # Kelompokkan kolom opsi menjadi blok (4 kolom berurutan per blok).
-    blocks = [cols[i:i + n_opts] for i in range(0, len(cols), n_opts)]
-
-    for bi, block in enumerate(blocks):
-        if len(block) < n_opts:
-            continue
-        for ri, (yt, yb) in enumerate(ybands):
-            q = bi * len(ybands) + ri + 1
-            cells = [(int(a), yt, int(b - a), yb - yt) for a, b in block]
-            dens = [cell_density(ink, c, inset=0.12) for c in cells]
-            top, gap = _pick(dens, margin)
-            answers[q] = ("ABCD"[top] if top is not None else None, round(gap, 3))
-            for i, c in enumerate(cells):
-                boxes.append((c, q, "ABCD"[i], i == top))
-    return answers, boxes

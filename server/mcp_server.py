@@ -17,13 +17,16 @@ ALUR PERCAKAPAN (dipicu user menulis "koreksi jawaban"):
      lalu kirim berkas .xlsx ke user.
 
 JANGAN pernah menebak nilai mapel/tahun/semester/kunci/mode — selalu tanyakan.
-Data disimpan di DB sementara (SQLite) selama sesi berlangsung.
+Data disimpan di DB sementara (SQLite) selama sesi berlangsung. Setelah ekspor
+Excel berhasil, gambar LJK + data sesi otomatis dihapus dari server (retensi);
+hanya file .xlsx hasil ekspor yang dipertahankan.
 """
 
 from __future__ import annotations
 
 import base64
 import os
+import re
 import sys
 import time
 
@@ -203,6 +206,20 @@ def _hapus_gambar_sesi(session_id: int) -> list:
     return dihapus
 
 
+def _aman_nama_file(nama: str, fallback: str = "mapel") -> str:
+    """Sanitasi teks agar aman dipakai sebagai bagian nama file.
+
+    Hanya huruf, angka, spasi, '-' dan '_' yang dipertahankan; karakter lain
+    (termasuk '/' dan '.' — pemisah path) dibuang, spasi menjadi '_', lalu
+    '_' berurutan digabung. Hasil kosong -> fallback. Mencegah path traversal
+    via `subject` (mis. "../../../tmp/x" -> "tmpx").
+    """
+    s = re.sub(r"[^0-9A-Za-z _-]+", "", nama or "")
+    s = s.strip().strip(".").replace(" ", "_")
+    s = re.sub(r"_+", "_", s).strip("_")
+    return s or fallback
+
+
 @mcp.tool()
 def ekspor_excel(session_id: int) -> dict:
     """LANGKAH 6 alur. Ekspor semua hasil koreksi ke Excel (.xlsx).
@@ -211,20 +228,29 @@ def ekspor_excel(session_id: int) -> dict:
     Mengembalikan berkas Excel untuk dikirim ke user.
 
     Setelah ekspor berhasil, gambar LJK sesi ini otomatis dihapus dari
-    server (auto-hapus); skor tetap tersimpan di DB + file Excel.
+    server (auto-hapus) DAN data sesi dihapus dari DB (retensi) — skor tetap
+    tersimpan di file Excel. Ekspor ulang sesi yang sama akan gagal dengan
+    "Sesi tidak ditemukan" (bukan crash).
     """
     exam = storage.get_exam(session_id)
     if not exam:
         raise ValueError("Sesi tidak ditemukan.")
     subs = storage.list_submissions(session_id)
     data = export_exam_excel(exam, subs)
-    fname = f"nilai_{(exam.get('subject') or 'koreksi').replace(' ', '_')}_{session_id}.xlsx"
+    nama_mapel = _aman_nama_file(exam.get("subject") or "")
+    fname = f"nilai_{nama_mapel}_{session_id}.xlsx"
     path = os.path.join(EXPORT_DIR, fname)
+    # Pertahanan lapis kedua: pastikan hasil akhir tetap di dalam EXPORT_DIR.
+    if os.path.commonpath([os.path.realpath(path),
+                           os.path.realpath(EXPORT_DIR)]) != os.path.realpath(EXPORT_DIR):
+        raise ValueError("Nama file ekspor tidak valid.")
     with open(path, "wb") as f:
         f.write(data)
     gambar_dihapus = _hapus_gambar_sesi(session_id)
+    n_siswa_dihapus, _ = storage.delete_exam(session_id)
     return {"filename": fname, "path": path, "jumlah_siswa": len(subs),
             "gambar_ljk_dihapus": gambar_dihapus,
+            "data_sesi_dihapus": {"siswa": n_siswa_dihapus, "sesi": session_id},
             "excel_base64": base64.b64encode(data).decode("ascii")}
 
 

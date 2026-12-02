@@ -20,18 +20,6 @@ def hough_segments(ink: np.ndarray, thresh: int = 35, minlen: int = 16, maxgap: 
     return [tuple(map(int, r)) for r in lines.reshape(-1, 4)]
 
 
-def split_vh(segs):
-    """Pisahkan segmen menjadi (vertikal, horizontal)."""
-    vs, hs = [], []
-    for x0, y0, x1, y1 in segs:
-        dx, dy = abs(x1 - x0), abs(y1 - y0)
-        if dy >= dx:  # vertikal
-            vs.append((x0 + x1) / 2.0, )  # placeholder
-        else:
-            hs.append((y0 + y1) / 2.0, )
-    return vs, hs
-
-
 def cluster_positions(items, bin_size: int = 4, gap: int = 6, min_weight: float = 0.0):
     """Kelompokkan (posisi, bobot) menjadi klaster -> pusat berbobot.
 

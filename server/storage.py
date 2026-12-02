@@ -120,3 +120,20 @@ def get_submission(sub_id):
         if not r:
             return None
         return dict(r) | {"answers": json.loads(r["answers"])}
+
+
+# ---------------------------------------------------------------- retensi
+
+def delete_exam(exam_id):
+    """Hapus satu sesi beserta semua submissions-nya (retensi pasca-ekspor).
+
+    Dipanggil setelah ekspor Excel berhasil — skor sudah tersimpan di file
+    .xlsx, jadi data sesi tidak perlu lagi dipertahankan. Mengembalikan
+    (jumlah_submissions_dihapus, jumlah_exam_dihapus).
+    """
+    with _conn() as c:
+        cur = c.execute("DELETE FROM submissions WHERE exam_id=?", (exam_id,))
+        n_sub = cur.rowcount
+        cur = c.execute("DELETE FROM exams WHERE id=?", (exam_id,))
+        n_exam = cur.rowcount
+        return n_sub, n_exam

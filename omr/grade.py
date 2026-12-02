@@ -78,6 +78,10 @@ def _score_kmp(student, key):
 
 
 def _score_bs(subs, key_subs):
+    # Kunci melewati JSON (storage) sehingga sub-key jadi string ("1","2"),
+    # sementara jawaban siswa dinormalisasi ke int — samakan keduanya ke int.
+    subs = {int(s): v for s, v in (subs or {}).items()}
+    key_subs = {int(s): k for s, k in (key_subs or {}).items()}
     correct = 0
     for s, k in key_subs.items():
         if subs.get(s) is not None and subs.get(s) == k:

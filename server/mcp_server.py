@@ -24,7 +24,13 @@ from __future__ import annotations
 
 import base64
 import os
+import sys
 import time
+
+# Bootstrap: saat dijalankan sebagai `python3 server/mcp_server.py`,
+# sys.path[0] adalah folder server/ sehingga paket `omr`/`server`
+# (repo root) tidak ketemu. Sisipkan repo root ke sys.path dulu.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cv2
 import numpy as np

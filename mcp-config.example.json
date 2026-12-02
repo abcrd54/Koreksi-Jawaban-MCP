@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "koreksi-ljk": {
+      "command": "python3",
+      "args": ["/path/ke/koreksi-jawaban/server/mcp_server.py"],
+      "cwd": "/path/ke/koreksi-jawaban",
+      "env": {
+        "KOREKSI_DB": "/path/ke/koreksi-jawaban/data/koreksi.db"
+      }
+    }
+  }
+}

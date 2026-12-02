@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Node (tidak dipakai lagi)
+node_modules/
+
+# Data sementara & database
+data/
+*.db
+*.sqlite
+
+# Berkas ekspor
+*.xlsx
+
+# Materi uji & data siswa (PRIVASI - jangan di-commit)
+*.jpeg
+*.jpg
+*.png
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

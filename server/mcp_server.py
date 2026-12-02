@@ -1,0 +1,183 @@
+"""MCP server — Koreksi LJK untuk MUSE AI.
+
+ALUR PERCAKAPAN (dipicu user menulis "koreksi jawaban"):
+  1. MUSE AI meminta **mapel, tahun pelajaran, semester,** dan **kunci jawaban**.
+  2. Setelah diisi  -> panggil `mulai_koreksi(mapel, tahun_pelajaran, semester, kunci_jawaban)`.
+  3. MUSE AI meminta **LJK siswa** (foto/gambar).
+  4. Tiap LJK      -> `terima_ljk(...)`, lalu `ambil_gambar_ljk(sub_id)` untuk
+     DIBACA dengan visi (jawaban PG/KMP/B/S), lalu nilai uraian (29-30), lalu
+     `nilai(sub_id, jawaban, skor_uraian)`.
+  5. Ulangi langkah 3-4 untuk siswa berikutnya (boleh bertanya "sudah?").
+  6. SAAT USER BILANG "sudah" ATAU MEMINTA FILE ->
+     `ekspor_excel(session_id)` lalu kirim berkas .xlsx ke user.
+
+Semua data disimpan di DB sementara (SQLite) selama sesi berlangsung.
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+import time
+
+import cv2
+import numpy as np
+from mcp.server.fastmcp import FastMCP, Image
+
+from omr.geometry import find_document, rectify
+from omr.engine import read_form
+from omr.grade import grade
+from server import storage
+from server.excel import export_exam_excel
+
+mcp = FastMCP("koreksi-ljk")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UPLOAD_DIR = os.path.join(ROOT, "data", "uploads")
+EXPORT_DIR = os.path.join(ROOT, "data", "export")
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(EXPORT_DIR, exist_ok=True)
+
+storage.init()
+
+RUBRIK = {
+    "pg": "Pilihan Ganda (1-20): benar=2, salah/kosong=0 (maks 40).",
+    "kompleks": "PG Kompleks (21-24): semua benar=5, sebagian besar=3, kurang tepat=1, salah=0 (maks 20).",
+    "bs": "Studi Kasus B/S (25-28), tiap soal 4 sub: 4 benar=5, 3=3, 2=2, 0-1=0 (maks 20).",
+    "uraian": "Uraian/Esai (29-30): per soal skor 0-10 (10=lengkap&tepat, 8=cukup, 6=sebagian, 3=kurang, 0=kosong) (maks 20).",
+}
+
+
+def _decode_img(b64: str) -> np.ndarray:
+    raw = base64.b64decode(b64.split(",")[-1])
+    img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("Gambar tidak dapat dibaca.")
+    return img
+
+
+def _auto_read(warped) -> dict:
+    r = read_form(warped)
+    return {
+        "pg": {q: v[0] for q, v in r["pg"].items()},
+        "kompleks": {q: v[0] for q, v in r["kompleks"].items()},
+        "bs": {q: dict(s) for q, s in r["bs"].items()},
+    }
+
+
+# ============================================================ 1. MULAI
+@mcp.tool()
+def mulai_koreksi(mapel: str, tahun_pelajaran: str, semester: str, kunci_jawaban: dict) -> dict:
+    """LANGKAH 2 alur. Simpan mapel, tahun pelajaran, semester, dan kunci jawaban.
+
+    Panggil ini SETELAH user memberi mapel, tahun pelajaran, semester & kunci.
+    kunci_jawaban = {
+      "pg": {1:"A", ..., 20:"D"},
+      "kompleks": {21:["A","B"], ..., 24:["A","B","D"]},
+      "bs": {25:{1:"B",2:"S",3:"B",4:"S"}, ..., 28:{...}}
+    }
+    Mengembalikan session_id untuk langkah berikutnya.
+    """
+    sid = storage.create_exam(f"Koreksi {mapel}", mapel, kunci_jawaban,
+                              tahun_pelajaran, semester)
+    return {"session_id": sid, "mapel": mapel, "tahun_pelajaran": tahun_pelajaran,
+            "semester": semester,
+            "pesan": f"Sesi koreksi '{mapel}' ({semester} {tahun_pelajaran}) dimulai. "
+                     "Silakan kirim LJK siswa."}
+
+
+# ============================================================ 2. TERIMA LJK
+@mcp.tool()
+def terima_ljk(session_id: int, nama_siswa: str, gambar_base64: str) -> dict:
+    """LANGKAH 4 alur. Terima satu lembar jawaban siswa (gambar base64).
+
+    Sistem mengoreksi perspektif & memberi 'hint' hasil OMR (sekadar bantuan).
+    MUSE AI sebaiknya TETAP membaca gambar via `ambil_gambar_ljk` lalu membetulkan.
+    """
+    if not storage.get_exam(session_id):
+        raise ValueError("Sesi tidak ditemukan. Panggil mulai_koreksi dulu.")
+    img = _decode_img(gambar_base64)
+    warped, _ = rectify(img, find_document(img))
+    hint = _auto_read(warped)
+    fname = f"ljk_{session_id}_{int(time.time() * 1000)}.png"
+    path = os.path.join(UPLOAD_DIR, fname)
+    cv2.imwrite(path, warped)
+    sub_id = storage.create_submission(session_id, nama_siswa, hint, 0, 0, 0, path, None)
+    return {"submission_id": sub_id, "nama_siswa": nama_siswa,
+            "hint_omr": hint, "pesan": "LJK diterima. Silakan baca gambarnya lalu nilai."}
+
+
+# ============================================================ 3. BACA GAMBAR
+@mcp.tool()
+def ambil_gambar_ljk(submission_id: int) -> Image:
+    """LANGKAH 4 alur. Ambil gambar LJK (koreksi perspektif) untuk DIBACA visi AI.
+
+    Baca tanda silang (X) pada PG (1-20), centang pada KMP (21-24), dan X pada
+    B/S (25-28). Lalu nilai uraian (29-30) dari isi jawaban tulisan tangan.
+    """
+    s = storage.get_submission(submission_id)
+    if not s or not s.get("image_path") or not os.path.exists(s["image_path"]):
+        raise ValueError("Gambar LJK tidak ditemukan.")
+    with open(s["image_path"], "rb") as f:
+        return Image(data=f.read(), format="png")
+
+
+# ============================================================ 4. NILAI
+@mcp.tool()
+def nilai(submission_id: int, jawaban: dict, skor_uraian: dict | None = None) -> dict:
+    """LANGKAH 4 alur. Simpan hasil baca AI + skor uraian, hitung nilai rubrik.
+
+    jawaban = {"pg":{no:huruf}, "kompleks":{no:[huruf]}, "bs":{no:{sub:"B"}}}
+    skor_uraian = {29: 0..10, 30: 0..10}
+    """
+    s = storage.get_submission(submission_id)
+    if not s:
+        raise ValueError("LJK tidak ditemukan.")
+    exam = storage.get_exam(s["exam_id"])
+    full = dict(jawaban or {})
+    if skor_uraian:
+        full["uraian"] = skor_uraian
+    g = grade(full, exam["answer_key"], skor_uraian or {})
+    storage.update_submission(submission_id, full, g["score"], 0, 0)
+    return {"submission_id": submission_id, "nama_siswa": s.get("student_name"),
+            "nilai": g["score"], "poin": g["points"], "maks": g["max"],
+            "detail": g["details"]}
+
+
+# ============================================================ 5. EKSPOR
+@mcp.tool()
+def ekspor_excel(session_id: int) -> dict:
+    """LANGKAH 6 alur. Ekspor semua hasil koreksi ke Excel (.xlsx).
+
+    PANGGIL INI hanya saat user bilang "sudah" / "selesai" / meminta file nilai.
+    Mengembalikan berkas Excel untuk dikirim ke user.
+    """
+    exam = storage.get_exam(session_id)
+    if not exam:
+        raise ValueError("Sesi tidak ditemukan.")
+    subs = storage.list_submissions(session_id)
+    data = export_exam_excel(exam, subs)
+    fname = f"nilai_{(exam.get('subject') or 'koreksi').replace(' ', '_')}_{session_id}.xlsx"
+    path = os.path.join(EXPORT_DIR, fname)
+    with open(path, "wb") as f:
+        f.write(data)
+    return {"filename": fname, "path": path, "jumlah_siswa": len(subs),
+            "excel_base64": base64.b64encode(data).decode("ascii")}
+
+
+# ============================================================ utilitas
+@mcp.tool()
+def daftar_siswa(session_id: int) -> list:
+    """Lihat daftar siswa + nilai pada sesi (untuk review sebelum ekspor)."""
+    return [{"id": s["id"], "nama": s.get("student_name"), "nilai": s.get("score")}
+            for s in storage.list_submissions(session_id)]
+
+
+@mcp.tool()
+def rubrik_penilaian() -> dict:
+    """Aturan skor penilaian (dipakai untuk menilai uraian & memeriksa hasil)."""
+    return RUBRIK
+
+
+if __name__ == "__main__":
+    mcp.run()
